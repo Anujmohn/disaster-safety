@@ -16,7 +16,6 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from fastapi.staticfiles import StaticFiles
 
 from app.api.v1.alerts import router as alerts_router
 from app.api.v1.cyclone_assessment import router as cyclone_assessment_router
@@ -34,14 +33,7 @@ from app.api.v1.hybrid_safe_locations import router as hybrid_safe_locations_rou
 from app.config import settings
 from app.logging_config import configure_logging
 from app.middleware import RateLimitMiddleware, SecurityHeadersMiddleware
-from app.services.alert_service import (
-    start_background_alert_monitor,
-    stop_background_alert_monitor,
-)
-from app.services.disaster_realtime_sync import (
-    start_disaster_background_sync,
-    stop_disaster_background_sync,
-)
+
 
 # Initialize production-ready structured logging
 configure_logging(settings.log_level)
@@ -50,24 +42,16 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    logger.info("Initializing %s in [%s] mode...", settings.app_name, settings.environment)
-    if settings.alert_monitoring_enabled:
-        start_background_alert_monitor(settings.alert_monitoring_interval_seconds)
-    if settings.disaster_auto_sync_enabled:
-        start_disaster_background_sync()
+    logger.info(
+        "Initializing %s in [%s] mode...",
+        settings.app_name,
+        settings.environment,
+    )
+
     try:
         yield
     finally:
-        logger.info("Gracefully shutting down %s...", settings.app_name)
-        stop_disaster_background_sync()
-        stop_background_alert_monitor()
-        try:
-            from app.database.session import engine
-            engine.dispose()
-            logger.info("Database connection pool disposed gracefully.")
-        except Exception as exc:
-            logger.warning("Error disposing database engine pool: %s", exc)
-
+        logger.info("Application execution completed.")
 
 app = FastAPI(
     title=settings.app_name,
@@ -129,11 +113,3 @@ async def handle_request_validation_error(
         content={"detail": jsonable_encoder(errors)},
     )
 
-
-_FRONTEND_DIST_DIR = Path(_BACKEND_DIR).parent / "frontend" / "dist"
-if _FRONTEND_DIST_DIR.is_dir():
-    app.mount(
-        "/",
-        StaticFiles(directory=_FRONTEND_DIST_DIR, html=True),
-        name="frontend",
-    )

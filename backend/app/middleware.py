@@ -48,12 +48,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if not self.enabled or request.url.path in self.exempt_paths:
             return await call_next(request)
 
-        forwarded = request.headers.get("x-forwarded-for")
-        client_ip = (
-            forwarded.split(",")[0].strip()
-            if forwarded
-            else (request.client.host if request.client else "unknown")
-        )
+        client_ip = request.headers.get("x-real-ip")
+
+        if not client_ip:
+            client_ip = request.client.host if request.client else "unknown"
 
         now = time.time()
         window_start = now - 60.0

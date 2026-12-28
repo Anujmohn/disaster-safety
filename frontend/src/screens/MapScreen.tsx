@@ -1151,30 +1151,6 @@ export default function MapScreen(): React.JSX.Element {
     <div className="map-screen">
       <div className="map-controls-bar">
         <div className="controls-group-left">
-          <button
-            className="action-btn-pill"
-            style={{ background: '#EFF6FF', borderColor: '#BFDBFE', color: '#1E40AF', fontWeight: 700 }}
-            onClick={() => {
-              mapRef.current?.flyTo({ center: DEFAULT_CENTER, zoom: DEFAULT_ZOOM, essential: true });
-            }}
-            title="Zoom out to see all of India"
-          >
-            🇮🇳 India ({disasterCounts.total})
-          </button>
-
-          <button
-            className={`filter-pill ${showMainpuriSafeLocations ? 'active' : ''}`}
-            onClick={() => {
-              const open = !showMainpuriSafeLocations;
-              setShowMainpuriSafeLocations(open);
-              if (open) focusMainpuriLocations(visibleMainpuriLocations);
-            }}
-            aria-pressed={showMainpuriSafeLocations}
-            title="Search and filter offline Mainpuri safe-location records"
-          >
-            🛟 Mainpuri Locations ({validMainpuriLocations.length})
-          </button>
-
           {(['ALL', 'EARTHQUAKE', 'FLOOD', 'CYCLONE'] as FilterCategory[]).map((cat) => (
             <button
               key={cat}
@@ -1184,88 +1160,15 @@ export default function MapScreen(): React.JSX.Element {
               {cat === 'ALL'
                 ? `All (${disasterCounts.total})`
                 : cat === 'EARTHQUAKE'
-                  ? `⚡ Earthquake (${disasterCounts.eq})`
+                  ? `Earthquake (${disasterCounts.eq})`
                   : cat === 'FLOOD'
-                    ? `🌊 Flood (${disasterCounts.fl})`
-                    : `🌀 Cyclone (${disasterCounts.cy})`}
+                    ? `Flood (${disasterCounts.fl})`
+                    : `Cyclone (${disasterCounts.cy})`}
             </button>
           ))}
         </div>
 
         <div className="controls-group-right">
-          <select
-            className="action-btn-pill"
-            style={{
-              padding: '6px 12px',
-              outline: 'none',
-              maxWidth: '290px',
-              border: userSelectedSafeLocation ? '2px solid #16A34A' : '1px solid var(--border-subtle)',
-              fontWeight: userSelectedSafeLocation ? 700 : 500,
-              backgroundColor: userSelectedSafeLocation ? '#F0FDF4' : '#FFFFFF',
-            }}
-            value={userSelectedSafeLocation?.id || ''}
-            onChange={(e) => {
-              const found = safeLocations.find((s) => s.id === e.target.value);
-              if (found) {
-                handleSelectSafeLocationByUser(found);
-              } else {
-                setUserSelectedSafeLocation(null);
-                setActiveRoute(null);
-              }
-            }}
-          >
-            <option value="">
-              🛡️ Nearby Safe Places ({loadingSafePlaces ? 'Searching…' : `within ${effectiveRadiusKm} km`})
-            </option>
-            {safeLocations.map((loc) => {
-              const distLabel = loc.distance_km != null ? `${formatDistance(loc.distance_km)} · ` : '';
-              const ptsLabel = loc.total_points != null ? ` (${Math.round(loc.total_points)}/100)` : '';
-              return (
-                <option key={loc.id} value={loc.id}>
-                  {distLabel}
-                  {loc.name || 'Shelter'} —{' '}
-                  {formatSafeLocationCategoryLabel(
-                    loc.category,
-                    loc.designation_status,
-                    loc.verification_status,
-                  )}
-                  {ptsLabel}
-                </option>
-              );
-            })}
-          </select>
-
-          <button
-            className="action-btn-pill action-btn-primary"
-            onClick={() => handleGetUnifiedRecommendations(activeDisasterType)}
-            disabled={loadingUnifiedRecs}
-          >
-            {loadingUnifiedRecs ? 'Finding Safest…' : '🛡️ Safest Options'}
-          </button>
-
-          <button
-            className="action-btn-pill"
-            onClick={() => setShowAlertCenter(true)}
-            style={{ position: 'relative' }}
-          >
-            🔔 Alerts
-            {alerts.length > 0 && (
-              <span
-                style={{
-                  background: '#EF4444',
-                  color: '#FFFFFF',
-                  borderRadius: '9999px',
-                  padding: '1px 6px',
-                  fontSize: '0.7rem',
-                  fontWeight: 700,
-                  marginLeft: '4px',
-                }}
-              >
-                {alerts.length}
-              </span>
-            )}
-          </button>
-
           <button
             className="action-btn-pill"
             style={{
@@ -1278,26 +1181,6 @@ export default function MapScreen(): React.JSX.Element {
             title="Pick a city or type coordinates"
           >
             ✏️ Change Location
-          </button>
-
-          <button
-            className="action-btn-pill"
-            style={{
-              backgroundColor: showCvLayer ? '#CCFBF1' : 'var(--bg-surface)',
-              borderColor: showCvLayer ? '#14B8A6' : 'var(--border-subtle)',
-              color: showCvLayer ? '#0F766E' : 'var(--text-primary)',
-              fontWeight: 600,
-            }}
-            onClick={() => setShowCvLayer((prev) => !prev)}
-            title={
-              cvResult
-                ? `${cvResult.imagery_metadata.provider} (${cvResult.imagery_metadata.status}) • Seg: ${cvResult.segmentation_status.status} • OSM: ${cvResult.osm_status}`
-                : 'Toggle Hybrid Safe Spaces layer'
-            }
-          >
-            {loadingCv
-              ? '🛰️ Scanning…'
-              : `🛰️ Hybrid Safe Spaces (${cvResult?.total_candidates ?? 0} • ${cvResult?.effective_radius_m ?? 100}m)`}
           </button>
 
           <button
@@ -1319,7 +1202,7 @@ export default function MapScreen(): React.JSX.Element {
       )}
 
       <div className="mainpuri-map-legend" aria-label="Safe location map legend">
-        <strong>Mainpuri map legend</strong>
+        <strong>Map legend</strong>
         <span><i className="legend-dot green" /> Officially designated shelter</span>
         <span><i className="legend-dot blue" /> Hospital / medical facility</span>
         <span><i className="legend-dot orange" /> Potential facility / safe area, unverified</span>

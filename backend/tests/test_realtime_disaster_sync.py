@@ -45,13 +45,14 @@ class RealtimeDisasterSyncTests(unittest.TestCase):
             self.assertEqual(snap["overall_status"], "LIVE")
             self.assertEqual(snap["providers"]["earthquake"]["active_provider"], "USGS_NEIC_FALLBACK")
             self.assertEqual(snap["providers"]["earthquake"]["events_synced"], 4)
-            self.assertEqual(snap["providers"]["sachet"]["status"], "UNAVAILABLE")
-            self.assertEqual(snap["providers"]["imd"]["status"], "LIVE")
+            self.assertEqual(snap["providers"]["earthquake"]["db_persistence_status"], "DATABASE_WRITE_SUCCESS")
+            self.assertEqual(snap["providers"]["sachet"]["status"], "PROVIDER_UNAVAILABLE")
+            self.assertEqual(snap["providers"]["imd"]["status"], "SYNC_SUCCESS")
             mock_usgs.assert_called_once()
 
             # Second immediate call within freshness window must NOT re-call USGS/IMD
             snap2 = sync_mod.ensure_fresh_disasters(db, disaster_types=[CrisisType.EARTHQUAKE])
-            self.assertEqual(snap2["providers"]["earthquake"]["status"], "LIVE")
+            self.assertEqual(snap2["providers"]["earthquake"]["status"], "SYNC_SUCCESS")
             mock_usgs.assert_called_once()
 
     def test_background_sync_start_stop(self) -> None:

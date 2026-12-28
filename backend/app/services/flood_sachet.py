@@ -14,6 +14,9 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from shapely.geometry import MultiPolygon, Polygon
+
+from app.database.geometry import geojson_to_postgis
 from app.models.core import CrisisEvent, CrisisSourceReport, DataSource
 from app.models.enums import CrisisStatus, CrisisType, SeverityLevel
 from app.schemas.ingestion import SourceSyncSummary
@@ -24,8 +27,47 @@ logger = logging.getLogger(__name__)
 SACHET_ALL_INDIA_RSS_URL = "https://sachet.ndma.gov.in/cap_public_website/rss/rss_india.xml"
 SACHET_XML_ALERT_BASE = "https://sachet.ndma.gov.in/cap_public_website/FetchXMLFile?identifier="
 
-# Keywords that indicate flood / inundation / precipitation hazards
-FLOOD_KEYWORDS = ("rain", "flood", "inundat", "waterlog", "water level", "downpour")
+# Keywords that indicate flood / inundation / precipitation hazards (English + Hindi)
+FLOOD_KEYWORDS = (
+    "rain",
+    "flood",
+    "inundat",
+    "waterlog",
+    "water level",
+    "downpour",
+    "thunderstorm",
+    "वर्षा",
+    "बाढ़",
+    "बाढ़",
+    "जलभराव",
+)
+
+def parse_cap_polygon_geojson(polygon_text: str) -> dict[str, Any] | None:
+    """Parses CAP whitespace-separated 'lat,lon' pairs into a GeoJSON MultiPolygon."""
+    if not polygon_text or not polygon_text.strip():
+        return None
+    try:
+        coords: list[tuple[float, float]] = []
+        for pair in polygon_text.strip().split():
+            parts = pair.split(",")
+            if len(parts) == 2:
+                lat, lon = float(parts[0]), float(parts[1])
+                coords.append((lon, lat))
+        if len(coords) < 3:
+            return None
+        if coords[0] != coords[-1]:
+            coords.append(coords[0])
+        poly = Polygon(coords)
+        if not poly.is_valid:
+            poly = poly.buffer(0)
+        if isinstance(poly, Polygon) and not poly.is_empty:
+            mp = MultiPolygon([poly])
+            return {"type": "MultiPolygon", "coordinates": [[[list(c) for c in mp.geoms[0].exterior.coords]]]}
+        if isinstance(poly, MultiPolygon) and not poly.is_empty:
+            return {"type": "MultiPolygon", "coordinates": [[[list(c) for c in g.exterior.coords]] for g in poly.geoms]}
+        return None
+    except Exception:
+        return None
 
 SEVERITY_MAPPING = {
     "extreme": SeverityLevel.EXTREME,
@@ -143,8 +185,7 @@ def sync_sachet_flood_alerts(
     flood_items = []
     for item in items:
         title = item.findtext("title", "").lower()
-        cat = item.findtext("category", "")
-        if any(kw in title for kw in FLOOD_KEYWORDS) or cat == "Met":
+        if any(kw in title for kw in FLOOD_KEYWORDS):
             flood_items.append(item)
 
     if max_alerts is not None:
@@ -170,30 +211,16 @@ def sync_sachet_flood_alerts(
             if not identifier:
                 continue
 
-            # Check if source report already exists
-            report_stmt = select(CrisisSourceReport).where(
-                CrisisSourceReport.data_source_id == data_source.id,
-                CrisisSourceReport.external_event_id == identifier,
-            )
-            existing_report = session.scalar(report_stmt)
-
-            # If existing and recent, skip refetching CAP XML
-            if existing_report is not None:
-                existing_event = session.get(CrisisEvent, existing_report.crisis_event_id)
-                if existing_event is not None:
-                    existing_event.last_seen_at = now
-                skipped_count += 1
-                continue
-
             # Fetch detailed CAP 1.2 XML
             alert_xml = fetch_sachet_xml(f"{SACHET_XML_ALERT_BASE}{identifier}")
             alert_root = ET.fromstring(alert_xml)
 
-            # Extract CAP fields ignoring namespaces
+            cap_identifier = get_cap_text(alert_root, "identifier") or identifier
             sender = get_cap_text(alert_root, "sender", "NDMA")
             sent_str = get_cap_text(alert_root, "sent")
             sent_at = parse_iso_datetime(sent_str) or now
             status_str = get_cap_text(alert_root, "status", "Actual")
+            msg_type = get_cap_text(alert_root, "msgType", "Alert")
 
             info_el = get_cap_element(alert_root, "info")
             if info_el is None:
@@ -205,11 +232,17 @@ def sync_sachet_flood_alerts(
 
             effective_at = parse_iso_datetime(get_cap_text(info_el, "effective")) or sent_at
             expires_at = parse_iso_datetime(get_cap_text(info_el, "expires")) or (effective_at + timedelta(hours=24))
+            if expires_at < effective_at:
+                expires_at = effective_at
+            report_valid_until = expires_at if expires_at >= sent_at else None
 
             headline = get_cap_text(info_el, "headline") or event_name
             description = get_cap_text(info_el, "description")
             instruction = get_cap_text(info_el, "instruction")
             area_desc = get_cap_text(info_el, "areaDesc", "India")
+            polygon_text = get_cap_text(info_el, "polygon")
+            poly_geojson = parse_cap_polygon_geojson(polygon_text)
+            affected_geom = geojson_to_postgis(poly_geojson) if poly_geojson else None
 
             full_desc = (
                 f"{headline}\n\n"
@@ -219,13 +252,19 @@ def sync_sachet_flood_alerts(
                 f"Effective: {effective_at.isoformat()} to {expires_at.isoformat()}"
             )
 
-            is_active = now <= expires_at
-            event_status = CrisisStatus.ACTIVE if is_active else CrisisStatus.EXPIRED
+            if msg_type.lower() == "cancel":
+                event_status = CrisisStatus.CANCELLED
+            elif now > expires_at:
+                event_status = CrisisStatus.EXPIRED
+            else:
+                event_status = CrisisStatus.ACTIVE
 
             payload_dict = {
-                "identifier": identifier,
+                "identifier": cap_identifier,
+                "rss_guid": identifier,
                 "sender": sender,
                 "sent": sent_at.isoformat(),
+                "msgType": msg_type,
                 "event": event_name,
                 "severity": severity_str,
                 "headline": headline,
@@ -237,6 +276,41 @@ def sync_sachet_flood_alerts(
             payload_str = json.dumps(payload_dict, sort_keys=True)
             payload_hash = hashlib.sha256(payload_str.encode("utf-8")).hexdigest()
 
+            # Check existing by CAP identifier or RSS identifier
+            report_stmt = select(CrisisSourceReport).where(
+                CrisisSourceReport.data_source_id == data_source.id,
+                CrisisSourceReport.external_event_id.in_([cap_identifier, identifier]),
+            )
+            existing_report = session.scalar(report_stmt)
+
+            if existing_report is not None:
+                existing_event = session.get(CrisisEvent, existing_report.crisis_event_id)
+                if existing_report.payload_hash != payload_hash or msg_type.lower() in ("update", "cancel"):
+                    if existing_event is not None:
+                        existing_event.title = f"Flood Warning: {headline[:400]}"
+                        existing_event.description = full_desc
+                        existing_event.severity = severity
+                        existing_event.status = event_status
+                        existing_event.expires_at = expires_at
+                        if affected_geom is not None:
+                            existing_event.affected_area = affected_geom
+                        existing_event.last_seen_at = now
+                    existing_report.source_title = headline[:500]
+                    existing_report.source_description = full_desc
+                    existing_report.source_severity = severity_str.title()
+                    existing_report.source_status = "Cancelled" if msg_type.lower() == "cancel" else status_str
+                    existing_report.valid_until = report_valid_until
+                    existing_report.fetched_at = now
+                    existing_report.raw_payload = payload_dict
+                    existing_report.payload_hash = payload_hash
+                    updated_count += 1
+                else:
+                    if existing_event is not None:
+                        existing_event.status = event_status
+                        existing_event.last_seen_at = now
+                    skipped_count += 1
+                continue
+
             # Create CrisisEvent
             crisis_event = CrisisEvent(
                 id=uuid.uuid4(),
@@ -246,7 +320,7 @@ def sync_sachet_flood_alerts(
                 severity=severity,
                 status=event_status,
                 location=None,
-                affected_area=None,
+                affected_area=affected_geom,
                 started_at=effective_at,
                 expires_at=expires_at,
                 first_seen_at=now,
@@ -259,14 +333,14 @@ def sync_sachet_flood_alerts(
                 id=uuid.uuid4(),
                 crisis_event=crisis_event,
                 data_source=data_source,
-                external_event_id=identifier,
+                external_event_id=cap_identifier,
                 source_url=link,
                 source_title=headline[:500],
                 source_description=full_desc,
                 source_severity=severity_str.title(),
                 source_status=status_str,
                 issued_at=sent_at,
-                valid_until=expires_at,
+                valid_until=report_valid_until,
                 fetched_at=now,
                 raw_payload=payload_dict,
                 payload_hash=payload_hash,

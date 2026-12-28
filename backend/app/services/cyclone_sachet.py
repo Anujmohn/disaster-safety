@@ -472,7 +472,7 @@ def sync_sachet_cyclone_alerts(
                     source_severity=severity_raw,
                     source_status=status.value,
                     issued_at=started_at,
-                    valid_until=expires_at,
+                    valid_until=expires_at if (expires_at is None or expires_at >= started_at) else None,
                     fetched_at=now,
                     raw_payload=canonical_payload,
                     payload_hash=payload_hash,

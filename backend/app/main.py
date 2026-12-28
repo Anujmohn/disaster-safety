@@ -1,8 +1,14 @@
 from __future__ import annotations
 
 import logging
+import sys
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import AsyncGenerator
+
+_BACKEND_DIR = str(Path(__file__).resolve().parent.parent)
+if _BACKEND_DIR not in sys.path:
+    sys.path.insert(0, _BACKEND_DIR)
 
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
@@ -10,6 +16,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.v1.alerts import router as alerts_router
 from app.api.v1.cyclone_assessment import router as cyclone_assessment_router
@@ -120,4 +127,13 @@ async def handle_request_validation_error(
     return JSONResponse(
         status_code=422,
         content={"detail": jsonable_encoder(errors)},
+    )
+
+
+_FRONTEND_DIST_DIR = Path(_BACKEND_DIR).parent / "frontend" / "dist"
+if _FRONTEND_DIST_DIR.is_dir():
+    app.mount(
+        "/",
+        StaticFiles(directory=_FRONTEND_DIST_DIR, html=True),
+        name="frontend",
     )

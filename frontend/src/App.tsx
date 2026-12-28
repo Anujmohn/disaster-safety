@@ -99,7 +99,6 @@ export default function App(): React.JSX.Element {
     <div id="root">
       <header className="app-header">
         <div className="brand-title">
-          <span>🛡️</span>
           <span>Disaster Safety</span>
           <span
             className="badge"
@@ -121,15 +120,7 @@ export default function App(): React.JSX.Element {
             className={`nav-tab-btn ${activeTab === 'map' ? 'active' : ''}`}
             onClick={() => setActiveTab('map')}
           >
-            🗺️ Safety Map
-          </button>
-          <button
-            role="tab"
-            aria-selected={activeTab === 'location'}
-            className={`nav-tab-btn ${activeTab === 'location' ? 'active' : ''}`}
-            onClick={() => setActiveTab('location')}
-          >
-            📍 My Location
+            Map
           </button>
           <button
             role="tab"

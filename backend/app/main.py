@@ -61,6 +61,23 @@ app = FastAPI(
     redoc_url="/redoc" if settings.environment != "production" else None,
 )
 
+@app.get("/")
+async def root():
+    return {
+        "success": True,
+        "message": "Disaster Safety API is running",
+        "status": "healthy"
+    }
+
+
+@app.get("/health")
+async def health():
+    return {
+        "success": True,
+        "status": "healthy"
+    }
+
+
 # 1. Defense-in-depth security headers
 app.add_middleware(SecurityHeadersMiddleware)
 
